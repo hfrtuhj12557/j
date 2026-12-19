@@ -1,5 +1,4 @@
--- Ant War 纯本地轻量脚本（不依赖柳叶）
--- 启动默认全部关闭
+-- Ant War 助手（合并自动毒刺 + 毒刺动画播放，默认全关）
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,7 +9,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 for _, p in ipairs({PlayerGui, (gethui and gethui()) or game:GetService("CoreGui")}) do
     if p then
-        for _, name in ipairs({"AntWarDigUI","AntWarAutoPick","AntWarMini","AntWarComboUI","AntWarKillAuraUI"}) do
+        for _, name in ipairs({"AntWarDigUI","AntWarAutoPick","AntWarMini","AntWarComboUI","AntWarKillAuraUI","AntWarStingUI","StingPushUI"}) do
             local old = p:FindFirstChild(name)
             if old then old:Destroy() end
         end
@@ -22,13 +21,15 @@ if oldRing then oldRing:Destroy() end
 local Config = {
     DigEnabled = false, DigInterval = 0, DigMode = 1,
     LarvaeEnabled = false, LarvaeInterval = 0.25, PickupDistance = 150,
-    KillEnabled = false, TeamCheck = true, ShowRing = false,
+    KillEnabled = false, StingEnabled = false,
+    TeamCheck = true, ShowRing = false,
     TeleportToTarget = true, KillRange = 30, AttackInterval = 0.12,
-    AcidEnabled = false, AcidInterval = 0.15, AcidRange = 80, AcidLift = 8
+    AcidEnabled = false, AcidInterval = 0.15, AcidRange = 80, AcidLift = 8,
+    StingAnimId = nil,       -- 自动捕获到的毒刺动画ID
+    StingAnimSpeed = 1.2     -- 动画播放速度
 }
 
-local FULL_W, FULL_H = 278, 178
-
+local FULL_W, FULL_H = 278, 214
 local gui = Instance.new("ScreenGui")
 gui.Name = "AntWarKillAuraUI"
 gui.ResetOnSpawn = false
@@ -37,7 +38,7 @@ gui.Parent = PlayerGui
 
 local main = Instance.new("Frame")
 main.Size = UDim2.new(0, FULL_W, 0, FULL_H)
-main.Position = UDim2.new(0.5, -FULL_W/2, 0, 100)
+main.Position = UDim2.new(0.5, -FULL_W/2, 0, 80)
 main.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
 main.BorderSizePixel = 0
 main.Active = true
@@ -188,15 +189,17 @@ tabAcid.MouseButton1Click:Connect(function() switchTab(4) end)
 
 -- 杀物面板
 local killToggle = makeBtn(panelKill, UDim2.new(0, 6, 0, 2), UDim2.new(1, -12, 0, 24), "杀戮光环: 关", Color3.fromRGB(60, 60, 60))
-local teamToggle = makeBtn(panelKill, UDim2.new(0, 6, 0, 28), UDim2.new(0.33, -6, 0, 22), "队伍:开", Color3.fromRGB(0, 130, 70))
-local ringToggle = makeBtn(panelKill, UDim2.new(0.33, 2, 0, 28), UDim2.new(0.33, -6, 0, 22), "圈:关", Color3.fromRGB(60, 60, 60))
-local teleToggle = makeBtn(panelKill, UDim2.new(0.66, -2, 0, 28), UDim2.new(0.34, -4, 0, 22), "贴身:开", Color3.fromRGB(0, 130, 70))
-makeParamRow(panelKill, 52, "范围", Config.KillRange, 5, 1, 500, function(v) Config.KillRange = v end)
-makeParamRow(panelKill, 76, "攻速", Config.AttackInterval, 0.02, 0.01, 2, function(v) Config.AttackInterval = v end)
+local stingToggle = makeBtn(panelKill, UDim2.new(0, 6, 0, 28), UDim2.new(1, -12, 0, 24), "自动毒刺: 关", Color3.fromRGB(60, 60, 60))
+local teamToggle = makeBtn(panelKill, UDim2.new(0, 6, 0, 54), UDim2.new(0.33, -6, 0, 22), "队伍:开", Color3.fromRGB(0, 130, 70))
+local ringToggle = makeBtn(panelKill, UDim2.new(0.33, 2, 0, 54), UDim2.new(0.33, -6, 0, 22), "圈:关", Color3.fromRGB(60, 60, 60))
+local teleToggle = makeBtn(panelKill, UDim2.new(0.66, -2, 0, 54), UDim2.new(0.34, -4, 0, 22), "贴身:开", Color3.fromRGB(0, 130, 70))
+makeParamRow(panelKill, 78, "范围", Config.KillRange, 5, 1, 500, function(v) Config.KillRange = v end)
+makeParamRow(panelKill, 102, "攻速", Config.AttackInterval, 0.02, 0.01, 2, function(v) Config.AttackInterval = v end)
 
+local learnAnimBtn = makeBtn(panelKill, UDim2.new(0, 6, 0, 126), UDim2.new(1, -12, 0, 22), "学习毒刺动画(未记录)", Color3.fromRGB(75, 75, 110))
 local statusKill = Instance.new("TextLabel")
 statusKill.Size = UDim2.new(1, -12, 0, 18)
-statusKill.Position = UDim2.new(0, 6, 0, 100)
+statusKill.Position = UDim2.new(0, 6, 0, 150)
 statusKill.BackgroundTransparency = 1
 statusKill.Text = "状态: 待机"
 statusKill.TextColor3 = Color3.fromRGB(180, 255, 180)
@@ -219,7 +222,7 @@ statusDig.TextSize = 10
 statusDig.TextXAlignment = Enum.TextXAlignment.Left
 statusDig.Parent = panelDig
 
--- 搬虫面板（只拿不出售）
+-- 搬虫面板
 local larvaeToggle = makeBtn(panelPick, UDim2.new(0, 6, 0, 4), UDim2.new(1, -12, 0, 24), "自动拿虫: 关", Color3.fromRGB(60, 60, 60))
 makeParamRow(panelPick, 32, "拿取距", Config.PickupDistance, 25, 5, 5000, function(v) Config.PickupDistance = v end)
 makeParamRow(panelPick, 58, "间隔", Config.LarvaeInterval, 0.05, 0.1, 3, function(v) Config.LarvaeInterval = v end)
@@ -285,23 +288,33 @@ minBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- 开关事件
+-- 开关
 killToggle.MouseButton1Click:Connect(function()
     Config.KillEnabled = not Config.KillEnabled
     killToggle.Text = Config.KillEnabled and "杀戮光环: 开" or "杀戮光环: 关"
     killToggle.BackgroundColor3 = Config.KillEnabled and Color3.fromRGB(0, 130, 70) or Color3.fromRGB(60, 60, 60)
-    if not Config.KillEnabled then statusKill.Text = "状态: 待机" end
+    if not Config.KillEnabled and not Config.StingEnabled then statusKill.Text = "状态: 待机" end
 end)
+
+stingToggle.MouseButton1Click:Connect(function()
+    Config.StingEnabled = not Config.StingEnabled
+    stingToggle.Text = Config.StingEnabled and "自动毒刺: 开" or "自动毒刺: 关"
+    stingToggle.BackgroundColor3 = Config.StingEnabled and Color3.fromRGB(0, 130, 70) or Color3.fromRGB(60, 60, 60)
+    if not Config.KillEnabled and not Config.StingEnabled then statusKill.Text = "状态: 待机" end
+end)
+
 teamToggle.MouseButton1Click:Connect(function()
     Config.TeamCheck = not Config.TeamCheck
     teamToggle.Text = Config.TeamCheck and "队伍:开" or "队伍:关"
     teamToggle.BackgroundColor3 = Config.TeamCheck and Color3.fromRGB(0, 130, 70) or Color3.fromRGB(60, 60, 60)
 end)
+
 ringToggle.MouseButton1Click:Connect(function()
     Config.ShowRing = not Config.ShowRing
     ringToggle.Text = Config.ShowRing and "圈:开" or "圈:关"
     ringToggle.BackgroundColor3 = Config.ShowRing and Color3.fromRGB(0, 130, 70) or Color3.fromRGB(60, 60, 60)
 end)
+
 teleToggle.MouseButton1Click:Connect(function()
     Config.TeleportToTarget = not Config.TeleportToTarget
     teleToggle.Text = Config.TeleportToTarget and "贴身:开" or "贴身:关"
@@ -314,6 +327,7 @@ digToggle.MouseButton1Click:Connect(function()
     digToggle.BackgroundColor3 = Config.DigEnabled and Color3.fromRGB(0, 130, 70) or Color3.fromRGB(60, 60, 60)
     if not Config.DigEnabled then statusDig.Text = "状态: 待机" end
 end)
+
 modeBtn.MouseButton1Click:Connect(function()
     Config.DigMode = Config.DigMode == 1 and 2 or 1
     modeBtn.Text = Config.DigMode == 1 and "目标: 准星射线" or "目标: 视角前方"
@@ -344,9 +358,103 @@ local serverEvents = ReplicatedStorage:WaitForChild("ServerEvents")
 local digRemote = serverEvents:WaitForChild("Dig")
 local larvaeRemote = serverEvents:WaitForChild("Larvae")
 local biteRemote = serverEvents:WaitForChild("Bite")
+local stingRemote = serverEvents:WaitForChild("Sting")
 local acidRemote = serverEvents:WaitForChild("Acid")
 
--- 范围圈（默认不显示）
+-- ================= 毒刺动画：自动搜索 + 手动学习 =================
+local stingAnimInstance = nil
+local stingAnimTrack = nil
+local learning = false
+
+local function getAnimator()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return nil end
+    return hum:FindFirstChildOfClass("Animator") or hum
+end
+
+-- 先自动找名字带 sting/attack 的 Animation
+task.spawn(function()
+    task.wait(1)
+    local roots = {LocalPlayer.Character, ReplicatedStorage, game:GetService("ReplicatedFirst")}
+    for _, root in ipairs(roots) do
+        if root then
+            for _, d in ipairs(root:GetDescendants()) do
+                if d:IsA("Animation") then
+                    local n = d.Name:lower()
+                    local id = (d.AnimationId or ""):lower()
+                    if n:find("sting") or id:find("sting") then
+                        stingAnimInstance = d
+                        Config.StingAnimId = d.AnimationId
+                        learnAnimBtn.Text = "已自动找到毒刺动画"
+                        learnAnimBtn.BackgroundColor3 = Color3.fromRGB(0, 130, 70)
+                        return
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- 监听真实动作，点“学习”后抓第一个非循环动画
+task.spawn(function()
+    while gui.Parent do
+        task.wait(0.5)
+        local animator = getAnimator()
+        if animator and not animator.__stingHooked then
+            animator.__stingHooked = true
+            animator.AnimationPlayed:Connect(function(track)
+                if not learning then return end
+                if not track or not track.Animation then return end
+                if track.Looped then return end -- 忽略走跑跳循环，抓一次性攻击
+                local id = track.Animation.AnimationId
+                if id and id ~= "" then
+                    Config.StingAnimId = id
+                    stingAnimInstance = track.Animation
+                    learning = false
+                    learnAnimBtn.Text = "已记录毒刺动画"
+                    learnAnimBtn.BackgroundColor3 = Color3.fromRGB(0, 130, 70)
+                    statusKill.Text = "动画ID已捕获"
+                end
+            end)
+        end
+    end
+end)
+
+learnAnimBtn.MouseButton1Click:Connect(function()
+    if Config.StingAnimId then
+        statusKill.Text = "已有动画: 可重新学习"
+    end
+    learning = true
+    learnAnimBtn.Text = "学习中: 5秒内手动放毒刺"
+    learnAnimBtn.BackgroundColor3 = Color3.fromRGB(160, 110, 40)
+    statusKill.Text = "请在5秒内手动放一次毒刺"
+    task.delay(5, function()
+        if learning then
+            learning = false
+            learnAnimBtn.Text = Config.StingAnimId and "已记录毒刺动画" or "学习失败(再试一次)"
+            learnAnimBtn.BackgroundColor3 = Config.StingAnimId and Color3.fromRGB(0, 130, 70) or Color3.fromRGB(75, 75, 110)
+        end
+    end)
+end)
+
+local function playStingAnim()
+    local animator = getAnimator()
+    if not animator then return end
+    if not stingAnimInstance and Config.StingAnimId then
+        stingAnimInstance = Instance.new("Animation")
+        stingAnimInstance.AnimationId = Config.StingAnimId
+    end
+    if not stingAnimInstance then return end
+    pcall(function()
+        local track = animator:LoadAnimation(stingAnimInstance)
+        track:Play(0.05)
+        track:AdjustSpeed(Config.StingAnimSpeed or 1.2)
+        stingAnimTrack = track
+    end)
+end
+
+-- 范围圈
 local ringPart = Instance.new("Part")
 ringPart.Name = "AntWar_KillAuraRing"
 ringPart.Anchored = true
@@ -374,50 +482,32 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
--- 目标缓存（支持玩家、NPC、Queen）
+-- 目标缓存
 local trackedModels = {}
-
 local function addCandidateModel(m)
     if m and m:IsA("Model") and m ~= LocalPlayer.Character then
         trackedModels[m] = true
     end
 end
-
-local function isAntLike(model)
-    return model:FindFirstChild("Humanoid", true)
-        or model:FindFirstChild("HeadParts", true)
-        or model:FindFirstChild("Antennae", true)
-        or model:FindFirstChild("LAntenna2", true)
-        or model:FindFirstChild("LAntenna", true)
-end
-
 local function scanOne(obj)
     if obj:IsA("Model") then
         local n = obj.Name:lower()
-        if isAntLike(obj)
-            or n:find("queen")
-            or n:find("npc")
-            or n:find("ant")
-            or n:find("bug")
-            or n:find("enemy")
-            or n:find("monster")
-            or n:find("spider")
-            or n:find("beetle")
-            or n:find("wild") then
+        if obj:FindFirstChild("Humanoid", true)
+            or obj:FindFirstChild("HeadParts", true)
+            or obj:FindFirstChild("Gaster", true)
+            or obj:FindFirstChild("Antennae", true)
+            or n:find("queen") or n:find("npc") or n:find("ant") or n:find("bug")
+            or n:find("enemy") or n:find("monster") or n:find("spider") or n:find("beetle") then
             addCandidateModel(obj)
         end
     elseif obj:IsA("Humanoid") then
         local m = obj.Parent
         while m and m ~= workspace do
-            if m:IsA("Model") then
-                addCandidateModel(m)
-                break
-            end
+            if m:IsA("Model") then addCandidateModel(m); break end
             m = m.Parent
         end
     end
 end
-
 task.spawn(function()
     local list = workspace:GetDescendants()
     for i = 1, #list do
@@ -425,22 +515,16 @@ task.spawn(function()
         if i % 500 == 0 then task.wait() end
     end
 end)
-
 workspace.DescendantAdded:Connect(function(obj)
     scanOne(obj)
-    if obj:IsA("Model") then
-        task.defer(function() scanOne(obj) end)
-    end
+    if obj:IsA("Model") then task.defer(function() scanOne(obj) end) end
 end)
 
 -- 拾取缓存
 local prompts, clickDetectors, pickups = {}, {}, {}
-
 local function registerPickup(obj)
-    if obj:IsA("ProximityPrompt") then
-        prompts[obj] = true
-    elseif obj:IsA("ClickDetector") then
-        clickDetectors[obj] = true
+    if obj:IsA("ProximityPrompt") then prompts[obj] = true
+    elseif obj:IsA("ClickDetector") then clickDetectors[obj] = true
     elseif obj:IsA("BasePart") then
         local n = obj.Name:lower()
         local pn = obj.Parent and obj.Parent.Name:lower() or ""
@@ -451,7 +535,6 @@ local function registerPickup(obj)
         end
     end
 end
-
 task.spawn(function()
     local list = workspace:GetDescendants()
     for i = 1, #list do
@@ -459,7 +542,6 @@ task.spawn(function()
         if i % 500 == 0 then task.wait() end
     end
 end)
-
 workspace.DescendantAdded:Connect(registerPickup)
 
 local function cleanTable(t)
@@ -470,7 +552,6 @@ end
 
 -- 队伍判定
 local TEAM_ATTRS = {"Team","TeamName","Kingdom","Faction","Nation","Tribe","Clan","Camp","Side","队伍","王国","部落","国家"}
-
 local function getTeamTokens(obj)
     local tokens = {}
     if not obj then return tokens end
@@ -501,7 +582,6 @@ local function getTeamTokens(obj)
     end
     return tokens
 end
-
 local function getEntityTeamTokens(model)
     local tokens = {}
     local p = Players:GetPlayerFromCharacter(model)
@@ -511,17 +591,13 @@ local function getEntityTeamTokens(model)
     for _, v in ipairs(getTeamTokens(model)) do table.insert(tokens, v) end
     return tokens
 end
-
 local function tokensIntersect(t1, t2)
     if #t1 == 0 or #t2 == 0 then return false end
     local set = {}
     for _, v in ipairs(t1) do set[v:lower()] = true end
-    for _, v in ipairs(t2) do
-        if set[v:lower()] then return true end
-    end
+    for _, v in ipairs(t2) do if set[v:lower()] then return true end end
     return false
 end
-
 local function getModelColor(model)
     if not model then return nil end
     local bc = model:FindFirstChildOfClass("BodyColors")
@@ -531,15 +607,12 @@ local function getModelColor(model)
         if desc:IsA("BasePart") and desc.Transparency < 0.8 then
             local c = desc.Color
             local sat = math.max(c.R, c.G, c.B) - math.min(c.R, c.G, c.B)
-            if sat > bestSat then
-                bestSat, bestColor = sat, c
-            end
+            if sat > bestSat then bestSat, bestColor = sat, c end
         end
     end
     if bestSat >= 0.12 then return bestColor end
     return nil
 end
-
 local function isNpcLike(model)
     local name = model.Name:lower()
     if name:find("queen") or name:find("npc") or name:find("enemy") or name:find("monster")
@@ -554,7 +627,6 @@ local function isNpcLike(model)
     end
     return false
 end
-
 local function isSameTeam(targetModel, localTokens, localColor)
     if not Config.TeamCheck then return false end
     if isNpcLike(targetModel) then return false end
@@ -610,7 +682,7 @@ local function getAimPos(mode)
     return nil, false
 end
 
--- 通用位置/天线/存活
+-- 部位获取
 local function getModelPos(model)
     local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
     if root and root:IsA("BasePart") then return root.Position end
@@ -659,13 +731,25 @@ local function getAntennaPart(model)
         or model:FindFirstChild("RAntenna", true)
 end
 
+local function getGasterPart(model)
+    local g1 = model:FindFirstChild("Gaster")
+    if g1 then
+        local g2 = g1:FindFirstChild("Gaster")
+        if g2 and g2:IsA("BasePart") then return g2 end
+        local any = g1:FindFirstChildWhichIsA("BasePart", true)
+        if any then return any end
+        if g1:IsA("BasePart") then return g1 end
+    end
+    return nil
+end
+
 local function isAliveTarget(model)
     local hum = model:FindFirstChild("Humanoid", true)
     if hum then return hum.Health > 0 end
     return true
 end
 
--- 挖掘循环
+-- 挖掘
 task.spawn(function()
     while gui.Parent do
         if Config.DigEnabled then
@@ -681,17 +765,15 @@ task.spawn(function()
     end
 end)
 
--- 锁敌（酸液）
-local function getNearestEnemy(range)
+-- 锁敌酸液
+local function getNearestEnemyForAcid(range)
     local char = LocalPlayer.Character
     local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
     if not char or not root then return nil end
-
     local localTokens = {}
     for _, v in ipairs(getTeamTokens(LocalPlayer)) do table.insert(localTokens, v) end
     for _, v in ipairs(getTeamTokens(char)) do table.insert(localTokens, v) end
     local localColor = getModelColor(char)
-
     local bestPos, bestDist = nil, range
     for model in pairs(trackedModels) do
         if model.Parent and model ~= char and isAliveTarget(model) then
@@ -699,10 +781,7 @@ local function getNearestEnemy(range)
                 local aim = getEnemyAimPos(model)
                 if aim then
                     local d = (aim - root.Position).Magnitude
-                    if d <= bestDist then
-                        bestDist = d
-                        bestPos = aim
-                    end
+                    if d <= bestDist then bestDist = d; bestPos = aim end
                 end
             end
         end
@@ -713,7 +792,7 @@ end
 task.spawn(function()
     while gui.Parent do
         if Config.AcidEnabled then
-            local aimPos, dist = getNearestEnemy(Config.AcidRange)
+            local aimPos, dist = getNearestEnemyForAcid(Config.AcidRange)
             if aimPos then
                 local char = LocalPlayer.Character
                 local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
@@ -743,28 +822,21 @@ task.spawn(function()
     end
 end)
 
--- 自动拿虫（只拿不出售）
+-- 自动拿虫
 local function tryGatherNearbyLarvae(root, maxDist)
     local gathered = false
-
     for prompt in pairs(prompts) do
         if prompt.Parent and prompt.Enabled then
             local part = prompt.Parent
             if part:IsA("BasePart") and (part.Position - root.Position).Magnitude <= maxDist then
                 pcall(function()
-                    if fireproximityprompt then
-                        fireproximityprompt(prompt)
-                    else
-                        prompt.HoldDuration = 0
-                        prompt:InputHoldBegin()
-                        prompt:InputHoldEnd()
-                    end
+                    if fireproximityprompt then fireproximityprompt(prompt)
+                    else prompt.HoldDuration = 0; prompt:InputHoldBegin(); prompt:InputHoldEnd() end
                 end)
                 gathered = true
             end
         end
     end
-
     for part in pairs(pickups) do
         if part.Parent and part.CanTouch and (part.Position - root.Position).Magnitude <= maxDist then
             pcall(function()
@@ -777,26 +849,21 @@ local function tryGatherNearbyLarvae(root, maxDist)
             gathered = true
         end
     end
-
     for cd in pairs(clickDetectors) do
         if cd.Parent then
             local part = cd.Parent
             if part:IsA("BasePart") and (part.Position - root.Position).Magnitude <= maxDist then
-                pcall(function()
-                    if fireclickdetector then fireclickdetector(cd) end
-                end)
+                pcall(function() if fireclickdetector then fireclickdetector(cd) end end)
                 gathered = true
             end
         end
     end
-
     local char = LocalPlayer.Character
     local larvae = char and char:FindFirstChild("Larvae")
     if larvae then
         pcall(function() larvaeRemote:FireServer("Gather", larvae) end)
         gathered = true
     end
-
     return gathered
 end
 
@@ -821,18 +888,19 @@ task.spawn(function()
     end
 end)
 
--- 杀戮光环（玩家 + NPC）
+-- 合并战斗循环：杀戮 + 毒刺 + 播放毒刺动画
 task.spawn(function()
     local tick = 0
     while gui.Parent do
-        task.wait(Config.KillEnabled and Config.AttackInterval or 0.15)
-        if Config.KillEnabled then
+        task.wait(Config.AttackInterval)
+
+        if Config.KillEnabled or Config.StingEnabled then
             tick = tick + 1
             if tick % 15 == 0 then cleanTable(trackedModels) end
 
             local char = LocalPlayer.Character
             local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
-            local myHum = char and char:FindFirstChild("Humanoid")
+            local myHum = char and char:FindFirstChildOfClass("Humanoid")
             if char and root and (not myHum or myHum.Health > 0) then
                 local localTokens = {}
                 for _, v in ipairs(getTeamTokens(LocalPlayer)) do table.insert(localTokens, v) end
@@ -840,7 +908,7 @@ task.spawn(function()
                 local localColor = getModelColor(char)
 
                 local range = Config.KillRange
-                local targets, skipped, noAntenna = {}, 0, 0
+                local targets, skipped, noPart = {}, 0, 0
 
                 for model in pairs(trackedModels) do
                     if model.Parent and model ~= char and isAliveTarget(model) then
@@ -853,10 +921,18 @@ task.spawn(function()
                                 else
                                     local hum = model:FindFirstChild("Humanoid", true)
                                     local antenna = getAntennaPart(model)
-                                    if antenna then
-                                        table.insert(targets, {hum = hum, part = antenna, dist = dist, pos = pos})
+                                    local gaster = getGasterPart(model)
+                                    if antenna or gaster then
+                                        table.insert(targets, {
+                                            model = model,
+                                            hum = hum,
+                                            antenna = antenna,
+                                            gaster = gaster,
+                                            dist = dist,
+                                            pos = pos
+                                        })
                                     else
-                                        noAntenna = noAntenna + 1
+                                        noPart = noPart + 1
                                     end
                                 end
                             end
@@ -866,25 +942,43 @@ task.spawn(function()
 
                 table.sort(targets, function(a, b) return a.dist < b.dist end)
 
-                local sent = 0
-                for i = 1, math.min(#targets, 3) do
+                local sentBite, sentSting = 0, 0
+                for i = 1, math.min(#targets, 2) do
                     local t = targets[i]
+
                     if Config.TeleportToTarget and t.dist > 9 then
-                        local dir = (t.pos - root.Position).Unit
-                        local newPos = t.pos - dir * 4 + Vector3.new(0, 0.5, 0)
-                        pcall(function() root.CFrame = CFrame.new(newPos, t.pos) end)
-                        task.wait(0.01)
+                        local dir = (t.pos - root.Position)
+                        if dir.Magnitude > 0.1 then
+                            dir = dir.Unit
+                            local newPos = t.pos - dir * 4 + Vector3.new(0, 0.5, 0)
+                            pcall(function() root.CFrame = CFrame.new(newPos, t.pos) end)
+                            task.wait(0.015)
+                        end
                     end
-                    pcall(function()
-                        biteRemote:FireServer("Bite", t.hum, t.part)
-                    end)
-                    sent = sent + 1
+
+                    if Config.StingEnabled and t.gaster and t.hum then
+                        -- 先播本地毒刺动画，再发伤害包，让动作和伤害同步
+                        playStingAnim()
+                        task.wait(0.06)
+                        pcall(function()
+                            stingRemote:FireServer("Sting", t.hum, t.gaster)
+                        end)
+                        sentSting = sentSting + 1
+                        task.wait(0.03)
+                    end
+
+                    if Config.KillEnabled and t.antenna then
+                        pcall(function()
+                            biteRemote:FireServer("Bite", t.hum, t.antenna)
+                        end)
+                        sentBite = sentBite + 1
+                    end
                 end
 
-                if sent > 0 then
-                    statusKill.Text = string.format("模型%d 敌%d 咬%d", #trackedModels, #targets, sent)
-                elseif noAntenna > 0 then
-                    statusKill.Text = "找到敌人但缺天线 " .. noAntenna
+                if sentSting > 0 or sentBite > 0 then
+                    statusKill.Text = string.format("毒%d 咬%d 目标%d", sentSting, sentBite, #targets)
+                elseif noPart > 0 then
+                    statusKill.Text = "目标缺部位 " .. noPart
                 elseif skipped > 0 then
                     statusKill.Text = "跳过同队 " .. skipped
                 else
